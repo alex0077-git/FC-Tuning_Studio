@@ -10,6 +10,7 @@ import '../mavlink/mavlink_v2.dart';
 
 /// GPS map from MAVLink GLOBAL_POSITION_INT + GPS_RAW_INT (not Live Log).
 /// Street / satellite TileLayer settings match FC-Frontend [MapTileLayer].
+/// Marker heading follows ATTITUDE yaw (same rotate as FC-Frontend).
 /// Flight track records only while armed. Refresh clears the track.
 class GpsScreen extends StatefulWidget {
   const GpsScreen({super.key, required this.session});
@@ -23,11 +24,15 @@ class GpsScreen extends StatefulWidget {
 class _GpsScreenState extends State<GpsScreen> {
   StreamSubscription<FcGpsState>? _gpsSub;
   StreamSubscription<Heartbeat>? _hbSub;
+  StreamSubscription<Attitude>? _attSub;
   final _map = MapController();
 
   final List<LatLng> _route = <LatLng>[];
   LatLng? _here;
   DateTime? _lastTrackAt;
+
+  /// Nose heading in degrees. 0 = north, clockwise — MAVLink ATTITUDE yaw.
+  double _yawDeg = 0;
 
   /// Default Esri World Imagery — same satellite source as FC-Frontend.
   bool _satellite = true;
@@ -64,6 +69,7 @@ class _GpsScreenState extends State<GpsScreen> {
   void dispose() {
     _gpsSub?.cancel();
     _hbSub?.cancel();
+    _attSub?.cancel();
     _map.dispose();
     super.dispose();
   }
@@ -71,12 +77,15 @@ class _GpsScreenState extends State<GpsScreen> {
   void _bind(MavSession? session) {
     _gpsSub?.cancel();
     _hbSub?.cancel();
+    _attSub?.cancel();
     _gpsSub = null;
     _hbSub = null;
+    _attSub = null;
     if (session == null) {
       setState(() {
         _here = null;
         _armed = false;
+        _yawDeg = 0;
         _route.clear();
         _lastTrackAt = null;
       });
@@ -102,6 +111,13 @@ class _GpsScreenState extends State<GpsScreen> {
     _gpsSub = session.gpsStates.listen((g) {
       if (!mounted) return;
       _onGps(g);
+    });
+
+    final att = session.lastAttitude;
+    if (att != null) _yawDeg = att.yawDeg;
+    _attSub = session.attitudes.listen((a) {
+      if (!mounted) return;
+      setState(() => _yawDeg = a.yawDeg);
     });
   }
 
@@ -255,10 +271,14 @@ class _GpsScreenState extends State<GpsScreen> {
                           ),
                         ],
                       ),
-                      child: const Icon(
-                        Icons.navigation,
-                        color: Colors.white,
-                        size: 20,
+                      child: Transform.rotate(
+                        // Same as FC-Frontend: icon points north at 0°.
+                        angle: _yawDeg * math.pi / 180,
+                        child: const Icon(
+                          Icons.navigation,
+                          color: Colors.white,
+                          size: 20,
+                        ),
                       ),
                     ),
                   ),

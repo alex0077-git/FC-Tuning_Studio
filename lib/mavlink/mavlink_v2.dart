@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'mavlink_crc.dart';
@@ -247,6 +248,9 @@ class GlobalPositionInt {
     required this.lonE7,
     required this.altMm,
     required this.relativeAltMm,
+    required this.vxCms,
+    required this.vyCms,
+    required this.vzCms,
   });
 
   final int timeBootMs;
@@ -254,10 +258,22 @@ class GlobalPositionInt {
   final int lonE7;
   final int altMm;
   final int relativeAltMm;
+  /// Ground speed north, cm/s.
+  final int vxCms;
+  /// Ground speed east, cm/s.
+  final int vyCms;
+  /// Ground speed down, cm/s.
+  final int vzCms;
 
   bool get hasValidLatLon => !(latE7 == 0 && lonE7 == 0);
   double get latDeg => latE7 / 1e7;
   double get lonDeg => lonE7 / 1e7;
+  double get relativeAltM => relativeAltMm / 1000.0;
+  double get speedMs {
+    final n = vxCms / 100.0;
+    final e = vyCms / 100.0;
+    return math.sqrt(n * n + e * e);
+  }
 }
 
 GlobalPositionInt? decodeGlobalPositionInt(Uint8List p) {
@@ -268,6 +284,9 @@ GlobalPositionInt? decodeGlobalPositionInt(Uint8List p) {
     lonE7: _i32(p, 8),
     altMm: _i32(p, 12),
     relativeAltMm: _i32(p, 16),
+    vxCms: _i16(p, 20),
+    vyCms: _i16(p, 22),
+    vzCms: _i16(p, 24),
   );
 }
 
@@ -278,12 +297,18 @@ class FcGpsState {
     this.lonDeg,
     this.fixType,
     this.satellitesVisible,
+    this.relativeAltM,
+    this.speedMs,
   });
 
   final double? latDeg;
   final double? lonDeg;
   final int? fixType;
   final int? satellitesVisible;
+  /// Baro / relative height from GLOBAL_POSITION_INT, metres.
+  final double? relativeAltM;
+  /// Ground speed from GLOBAL_POSITION_INT vx/vy, m/s.
+  final double? speedMs;
 
   bool get hasValidLatLon =>
       latDeg != null &&

@@ -218,6 +218,8 @@ class MavSession {
       lonDeg: raw.hasValidLatLon ? raw.lonDeg : prev?.lonDeg,
       fixType: raw.fixType,
       satellitesVisible: raw.satellitesVisible,
+      relativeAltM: prev?.relativeAltM,
+      speedMs: prev?.speedMs,
     );
     lastGps = next;
     if (!_gps.isClosed) _gps.add(next);
@@ -231,6 +233,8 @@ class MavSession {
       lonDeg: g.hasValidLatLon ? g.lonDeg : prev?.lonDeg,
       fixType: prev?.fixType,
       satellitesVisible: prev?.satellitesVisible,
+      relativeAltM: g.relativeAltM,
+      speedMs: g.speedMs,
     );
     lastGps = next;
     if (!_gps.isClosed) _gps.add(next);

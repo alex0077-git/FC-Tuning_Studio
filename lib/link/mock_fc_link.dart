@@ -18,9 +18,19 @@ class MockFcLink implements ByteLink {
   Timer? _hb;
   Timer? _att;
   Timer? _live;
+  Timer? _gps;
   bool _open = false;
   int _seq = 0;
   final _boot = DateTime.now();
+
+  /// Sim GPS home — same fallback as the GPS map.
+  static const double _homeLat = 12.9716;
+  static const double _homeLon = 77.5946;
+  double _lat = _homeLat;
+  double _lon = _homeLon;
+  double _vnMs = 0;
+  double _veMs = 0;
+  double _gpsPhase = 0;
 
   /// Mutable sim state (tweak from Simulation Connect UI).
   bool armed = false;
@@ -29,11 +39,9 @@ class MockFcLink implements ByteLink {
   int batteryRemaining = 74;
   int baseUs = 1400;
 
-  /// Simulated altitude (meters) — drives AltHold page.
+  /// Simulated altitude (meters) — GPS relative_alt, live log Z, AltHold page.
   double simHeightM = 0.05;
   double _altHoldTgtM = 2.0;
-  /// Mock hover height when armed (free flight).
-  static const double mockArmedHeightM = 1.5;
 
   late final List<_SimParam> _params = [
     _SimParam('ROLL_AP', 6.0),
@@ -72,6 +80,14 @@ class MockFcLink implements ByteLink {
     _live = Timer.periodic(const Duration(seconds: 1), (_) {
       _emitLiveLog();
     });
+    _stepSimGps();
+    _emit(_packGpsRaw());
+    _emit(_packGlobalPosition());
+    _gps = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      _stepSimGps();
+      _emit(_packGpsRaw());
+      _emit(_packGlobalPosition());
+    });
   }
 
   @override
@@ -88,9 +104,11 @@ class MockFcLink implements ByteLink {
     _hb?.cancel();
     _att?.cancel();
     _live?.cancel();
+    _gps?.cancel();
     _hb = null;
     _att = null;
     _live = null;
+    _gps = null;
   }
 
   void _emit(Uint8List frame) {
@@ -181,28 +199,7 @@ class MockFcLink implements ByteLink {
 
   void _emitStar(String text) => _emit(_fcTx.statusText(text));
 
-  void _stepSimAltitude() {
-    final t = DateTime.now().difference(_boot).inMilliseconds / 1000.0;
-    if (!armed) {
-      simHeightM += (0.05 - simHeightM) * 0.35;
-      if (simHeightM < 0.08) simHeightM = 0.05;
-      altHoldActive = false;
-      return;
-    }
-    if (altHoldActive) {
-      // Visible bob so Current moves while Target/ring stay fixed.
-      final bob = 0.18 * math.sin(t * 1.4);
-      final want = _altHoldTgtM + bob;
-      simHeightM += (want - simHeightM) * 0.45;
-      return;
-    }
-    // Armed free flight: go to mock height with a little bob.
-    final want = mockArmedHeightM + 0.12 * math.sin(t * 0.8);
-    simHeightM += (want - simHeightM) * 0.4;
-  }
-
   void _emitLiveLog() {
-    _stepSimAltitude();
     final arm = armed ? 'ARM' : 'DIS';
     final act = altHoldActive ? 1 : 0;
     final tgt = altHoldActive ? _altHoldTgtM : simHeightM;
@@ -222,11 +219,16 @@ class MockFcLink implements ByteLink {
   void setArmed(bool on) {
     armed = on;
     if (on) {
-      // Immediate mock height so AltHold page jumps off the ground.
-      simHeightM = mockArmedHeightM;
+      // Start a climbing oval so 3D height is obvious.
+      simHeightM = 0.8;
+      _gpsPhase = 0;
     } else {
       altHoldActive = false;
       simHeightM = 0.05;
+      _lat = _homeLat;
+      _lon = _homeLon;
+      _vnMs = 0;
+      _veMs = 0;
     }
   }
 
@@ -268,14 +270,104 @@ class MockFcLink implements ByteLink {
     return _pack(msgSysStatus, p);
   }
 
+  void _stepSimGps() {
+    final t = DateTime.now().difference(_boot).inMilliseconds / 1000.0;
+    if (!armed) {
+      _lat = _homeLat;
+      _lon = _homeLon;
+      _vnMs = 0;
+      _veMs = 0;
+      simHeightM += (0.05 - simHeightM) * 0.35;
+      if (simHeightM < 0.08) simHeightM = 0.05;
+      altHoldActive = false;
+      return;
+    }
+
+    // ~12 s oval, large enough that the 0.8 m map filter still draws a loop.
+    _gpsPhase += 2 * math.pi / 60;
+    const eastM = 10.0;
+    const northM = 6.0;
+    final omega = 2 * math.pi / 12;
+    final east = eastM * math.sin(_gpsPhase);
+    final north = northM * math.cos(_gpsPhase);
+    _veMs = eastM * math.cos(_gpsPhase) * omega;
+    _vnMs = -northM * math.sin(_gpsPhase) * omega;
+    const mPerDegLat = 111320.0;
+    final mPerDegLon =
+        mPerDegLat * math.cos(_homeLat * math.pi / 180);
+    _lat = _homeLat + north / mPerDegLat;
+    _lon = _homeLon + east / mPerDegLon;
+
+    if (altHoldActive) {
+      final bob = 0.18 * math.sin(t * 1.4);
+      simHeightM += (_altHoldTgtM + bob - simHeightM) * 0.45;
+    } else {
+      // Stacked loops: 0.8 m → 4.2 m so lat/lon/height all show in 3D.
+      final climb = 0.5 + 0.5 * math.sin(_gpsPhase * 0.5);
+      final wobble = 0.25 * math.sin(_gpsPhase * 2);
+      simHeightM = (0.8 + 3.4 * climb + wobble).clamp(0.4, 4.5);
+    }
+  }
+
+  static int _e7(double deg) => (deg * 1e7).round();
+
+  Uint8List _packGpsRaw() {
+    final p = ByteData(30);
+    final tUs = DateTime.now().difference(_boot).inMicroseconds;
+    p.setUint64(0, tUs & 0xFFFFFFFFFFFFFFFF, Endian.little);
+    p.setUint8(8, 3); // 3D fix
+    p.setInt32(9, _e7(_lat), Endian.little);
+    p.setInt32(13, _e7(_lon), Endian.little);
+    p.setInt32(17, (simHeightM * 1000).round(), Endian.little);
+    p.setUint16(21, 80, Endian.little);
+    p.setUint16(23, 120, Endian.little);
+    final velCms = (math.sqrt(_vnMs * _vnMs + _veMs * _veMs) * 100)
+        .round()
+        .clamp(0, 65535);
+    p.setUint16(25, velCms, Endian.little);
+    var cog = (math.atan2(_veMs, _vnMs) * 180 / math.pi);
+    if (cog < 0) cog += 360;
+    p.setUint16(27, armed ? (cog * 100).round().clamp(0, 35999) : 65535, Endian.little);
+    p.setUint8(29, 12);
+    return _pack(msgGpsRawInt, p.buffer.asUint8List());
+  }
+
+  Uint8List _packGlobalPosition() {
+    final p = ByteData(28);
+    final t = DateTime.now().difference(_boot).inMilliseconds;
+    p.setUint32(0, t & 0xFFFFFFFF, Endian.little);
+    p.setInt32(4, _e7(_lat), Endian.little);
+    p.setInt32(8, _e7(_lon), Endian.little);
+    p.setInt32(12, (simHeightM * 1000).round(), Endian.little);
+    p.setInt32(16, (simHeightM * 1000).round(), Endian.little);
+    p.setInt16(20, (_vnMs * 100).round().clamp(-32768, 32767), Endian.little);
+    p.setInt16(22, (_veMs * 100).round().clamp(-32768, 32767), Endian.little);
+    // vz is positive down. Climbing oval ≈ 0.3 m/s up on average.
+    final vzDownCms = altHoldActive
+        ? 0
+        : (-(3.4 * 0.5 * math.cos(_gpsPhase * 0.5) * (2 * math.pi / 24)) *
+                100)
+            .round()
+            .clamp(-32768, 32767);
+    p.setInt16(24, vzDownCms, Endian.little);
+    var yawDeg = math.atan2(_veMs, _vnMs) * 180 / math.pi;
+    if (yawDeg < 0) yawDeg += 360;
+    p.setUint16(26, armed ? (yawDeg * 100).round() % 36000 : 65535, Endian.little);
+    return _pack(msgGlobalPositionInt, p.buffer.asUint8List());
+  }
+
   Uint8List _packAttitude() {
     final t = DateTime.now().difference(_boot).inMilliseconds;
     final w = t / 1000.0;
+    var yaw = w % (2 * math.pi);
+    if (armed && (_vnMs.abs() > 0.05 || _veMs.abs() > 0.05)) {
+      yaw = math.atan2(_veMs, _vnMs);
+    }
     final bd = ByteData(28);
     bd.setUint32(0, t & 0xFFFFFFFF, Endian.little);
     bd.setFloat32(4, 0.05 * math.sin(w), Endian.little);
     bd.setFloat32(8, 0.04 * math.cos(w * 0.9), Endian.little);
-    bd.setFloat32(12, w % (2 * math.pi), Endian.little);
+    bd.setFloat32(12, yaw, Endian.little);
     bd.setFloat32(16, 0.01, Endian.little);
     bd.setFloat32(20, 0.01, Endian.little);
     bd.setFloat32(24, 0.02, Endian.little);

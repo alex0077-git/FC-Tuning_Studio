@@ -123,9 +123,21 @@ class _FlightPath3dScreenState extends State<FlightPath3dScreen> {
             yawDeg: path.yawDeg,
             speedMs: path.speedMs,
             altHoldMarks: [
-              for (final p in path.altHoldOnMarks) [p.eastM, p.northM, p.upM],
+              if (path.altHoldMark != null)
+                [
+                  path.altHoldMark!.eastM,
+                  path.altHoldMark!.northM,
+                  path.altHoldMark!.upM,
+                ],
             ],
-            magMarks: const [],
+            posHoldMarks: [
+              if (path.posHoldMark != null)
+                [
+                  path.posHoldMark!.eastM,
+                  path.posHoldMark!.northM,
+                  path.posHoldMark!.upM,
+                ],
+            ],
           ),
           Positioned(
             left: 0,

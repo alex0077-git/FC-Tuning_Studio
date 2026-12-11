@@ -130,7 +130,9 @@
   var ribbonMesh = null;
   var shadowLine = null;
   var ahMarks = new THREE.Group();
+  var phMarks = new THREE.Group();
   scene.add(ahMarks);
+  scene.add(phMarks);
 
   function toScene(e, n, u) {
     return new THREE.Vector3(e, u, -n);
@@ -288,9 +290,11 @@
     }
   }
 
-  function setEventMarks(ah, mag) {
+  function setEventMarks(ah, ph) {
     clearGroup(ahMarks);
+    clearGroup(phMarks);
     addDots(ahMarks, ah, 0xf5c518, 0.28);
+    addDots(phMarks, ph, 0x00c853, 0.28);
   }
 
   function clearPath() {
@@ -299,6 +303,7 @@
     ribbonMesh = null;
     shadowLine = null;
     clearGroup(ahMarks);
+    clearGroup(phMarks);
   }
 
   function resetCamera() {

@@ -21,7 +21,7 @@ class FlightPath3dHost extends StatefulWidget {
     required this.yawDeg,
     required this.speedMs,
     this.altHoldMarks = const [],
-    this.magMarks = const [],
+    this.posHoldMarks = const [],
   });
 
   /// [east, north, up] metres from arm / home.
@@ -32,7 +32,7 @@ class FlightPath3dHost extends StatefulWidget {
   final double yawDeg;
   final double speedMs;
   final List<List<double>> altHoldMarks;
-  final List<List<double>> magMarks;
+  final List<List<double>> posHoldMarks;
 
   @override
   State<FlightPath3dHost> createState() => FlightPath3dHostState();
@@ -105,7 +105,7 @@ $body
     try {
       final html = await _buildHtml();
       final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/fc_flight_path_v7.html');
+      final file = File('${dir.path}/fc_flight_path_v8.html');
       await file.writeAsString(html, flush: true);
 
       if (!kIsWeb && Platform.isWindows) {
@@ -179,7 +179,7 @@ $body
       _pushPath();
     }
     if (!_samePath(oldWidget.altHoldMarks, widget.altHoldMarks) ||
-        !_samePath(oldWidget.magMarks, widget.magMarks)) {
+        !_samePath(oldWidget.posHoldMarks, widget.posHoldMarks)) {
       _pushMarks();
     }
     _pushCraft();
@@ -230,7 +230,7 @@ $body
     if (!_ready) return;
     _runJs(
       'window.setEventMarks && window.setEventMarks('
-      '${jsonEncode(widget.altHoldMarks)}, ${jsonEncode(widget.magMarks)});',
+      '${jsonEncode(widget.altHoldMarks)}, ${jsonEncode(widget.posHoldMarks)});',
     );
   }
 

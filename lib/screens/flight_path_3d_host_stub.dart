@@ -11,7 +11,7 @@ class FlightPath3dHost extends StatefulWidget {
     required this.yawDeg,
     required this.speedMs,
     this.altHoldMarks = const [],
-    this.magMarks = const [],
+    this.posHoldMarks = const [],
   });
 
   final List<List<double>> points;
@@ -21,7 +21,7 @@ class FlightPath3dHost extends StatefulWidget {
   final double yawDeg;
   final double speedMs;
   final List<List<double>> altHoldMarks;
-  final List<List<double>> magMarks;
+  final List<List<double>> posHoldMarks;
 
   @override
   State<FlightPath3dHost> createState() => FlightPath3dHostState();

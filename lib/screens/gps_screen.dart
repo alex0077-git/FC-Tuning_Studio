@@ -8,7 +8,7 @@ import 'flight_path_3d_screen.dart';
 
 /// GPS map from MAVLink GLOBAL_POSITION_INT + GPS_RAW_INT (not Live Log).
 /// Street / satellite TileLayer settings match FC-Frontend [MapTileLayer].
-/// Marker heading follows ATTITUDE yaw (same rotate as FC-Frontend).
+/// Marker heading follows Live Log `H` (compass). Not ATTITUDE yaw.
 /// Flight track records only while armed. Refresh clears the track.
 class GpsScreen extends StatefulWidget {
   const GpsScreen({super.key, required this.session});
@@ -98,12 +98,43 @@ class _GpsScreenState extends State<GpsScreen> {
     );
   }
 
+  Widget _heightCard() {
+    String fmt(double? v) =>
+        v == null ? '—' : v.toStringAsFixed(2);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0x99000000),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0x55FFFFFF)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 10, 6),
+        child: DefaultTextStyle(
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            height: 1.25,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('TGT  ${fmt(_path.ahTgtM)} m'),
+              Text('CUR  ${fmt(_path.currentHeightM)} m'),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final here = _path.here;
     final center = here ?? _fallbackCenter;
     final trackPts = [for (final p in _path.points) p.latLng];
     final yawRad = _path.yawDeg * 3.141592653589793 / 180;
+    final holdPt = _path.posHoldMark?.latLng;
 
     if (_show3d) {
       return FlightPath3dScreen(
@@ -135,6 +166,19 @@ class _GpsScreenState extends State<GpsScreen> {
               TileLayer(
                 urlTemplate: _streetUrl,
                 userAgentPackageName: _userAgentPackage,
+              ),
+            if (holdPt != null)
+              CircleLayer(
+                circles: [
+                  CircleMarker(
+                    point: holdPt,
+                    radius: 2,
+                    useRadiusInMeter: true,
+                    color: const Color(0x3300C853),
+                    borderColor: const Color(0xFF00C853),
+                    borderStrokeWidth: 2,
+                  ),
+                ],
               ),
             if (trackPts.length >= 2)
               PolylineLayer(
@@ -195,14 +239,23 @@ class _GpsScreenState extends State<GpsScreen> {
               ),
           ],
         ),
-        // 3D path — top left.
+        // 3D path — top left. AltHold height sits under it.
         Positioned(
           left: 12,
           top: 12,
-          child: _overlayBtn(
-            icon: Icons.threed_rotation,
-            tooltip: '3D flight path',
-            onPressed: _open3d,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _overlayBtn(
+                icon: Icons.threed_rotation,
+                tooltip: '3D flight path',
+                onPressed: _open3d,
+              ),
+              if (_path.altHoldOn) ...[
+                const SizedBox(height: 8),
+                _heightCard(),
+              ],
+            ],
           ),
         ),
         // Map style — bottom left (transparent over map).

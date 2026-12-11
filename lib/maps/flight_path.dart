@@ -44,8 +44,12 @@ class FlightPathRecorder extends ChangeNotifier {
   static const _pairWindow = Duration(milliseconds: 80);
 
   final List<FlightPathPoint> points = <FlightPathPoint>[];
-  /// GPS position when AltHold went on (live-log `act` 0→1).
-  final List<FlightPathPoint> altHoldOnMarks = <FlightPathPoint>[];
+
+  /// Live AltHold mark — set while `AH act=1`, cleared when AltHold goes off.
+  FlightPathPoint? altHoldMark;
+
+  /// Live Position Hold mark — set while `PH act=1`, cleared when PH / POS OFF.
+  FlightPathPoint? posHoldMark;
 
   LatLng? here;
   double? originLat;
@@ -54,9 +58,17 @@ class FlightPathRecorder extends ChangeNotifier {
   bool paused = false;
   double rollDeg = 0;
   double pitchDeg = 0;
+  /// Map / 3D-path heading from Live Log `H` (always on the line).
+  /// Not ATTITUDE yaw.
   double yawDeg = 0;
   double? heightM;
   double speedMs = 0;
+  bool altHoldOn = false;
+  bool posHoldOn = false;
+  double? ahTgtM;
+
+  /// Height for the GPS-map AltHold card: live-log `Z`, else GPS relative alt.
+  double? get currentHeightM => _logZM ?? heightM;
 
   /// Current GPS position in metres east / north / up from the path origin.
   double get craftEastM =>
@@ -73,8 +85,6 @@ class FlightPathRecorder extends ChangeNotifier {
   double? _speedEastM;
   double? _speedNorthM;
   double? _logZM;
-  bool? _ahOn;
-  static final _ahAct = RegExp(r'AH\s+en=\d+\s+act=(\d+)');
 
   void bind(MavSession? session) {
     _gpsSub?.cancel();
@@ -96,8 +106,9 @@ class FlightPathRecorder extends ChangeNotifier {
     if (att != null) {
       rollDeg = att.rollDeg;
       pitchDeg = att.pitchDeg;
-      yawDeg = att.yawDeg;
     }
+    final lastLog = session.lastLiveLogLine;
+    if (lastLog != null) _applyLiveLog(lastLog);
     _hbSub = session.heartbeats.listen(_onHeartbeat);
     _attSub = session.attitudes.listen(_onAttitude);
     _liveSub = session.liveLogLines.listen(_onLiveLog);
@@ -115,8 +126,6 @@ class FlightPathRecorder extends ChangeNotifier {
   /// Clears the ribbon. If still armed, keeps the current point as the start.
   void clear() {
     points.clear();
-    altHoldOnMarks.clear();
-    _ahOn = null;
     _lastTrackAt = null;
     _speedAt = null;
     _speedEastM = null;
@@ -126,6 +135,7 @@ class FlightPathRecorder extends ChangeNotifier {
     if (armed && here != null) {
       points.add(_pointAt(here!.latitude, here!.longitude, heightM ?? 0));
     }
+    _relatchHoldMarks();
     notifyListeners();
   }
 
@@ -140,8 +150,7 @@ class FlightPathRecorder extends ChangeNotifier {
 
   void _resetAll() {
     points.clear();
-    altHoldOnMarks.clear();
-    _ahOn = null;
+    _clearHoldMarks();
     here = null;
     originLat = null;
     originLon = null;
@@ -152,6 +161,9 @@ class FlightPathRecorder extends ChangeNotifier {
     yawDeg = 0;
     heightM = null;
     speedMs = 0;
+    altHoldOn = false;
+    posHoldOn = false;
+    ahTgtM = null;
     _lastTrackAt = null;
     _speedAt = null;
     _speedEastM = null;
@@ -164,8 +176,7 @@ class FlightPathRecorder extends ChangeNotifier {
     armed = hb.armed;
     if (!wasArmed && hb.armed) {
       points.clear();
-      altHoldOnMarks.clear();
-      _ahOn = null;
+      _clearHoldMarks();
       _lastTrackAt = null;
       _speedAt = null;
       _speedEastM = null;
@@ -184,30 +195,89 @@ class FlightPathRecorder extends ChangeNotifier {
   void _onAttitude(Attitude a) {
     rollDeg = a.rollDeg;
     pitchDeg = a.pitchDeg;
-    yawDeg = a.yawDeg;
     notifyListeners();
   }
 
   void _onLiveLog(String line) {
-    final f = LiveLogFields.parse(line);
-    if (f.zM != null) _logZM = f.zM;
-
-    var marked = false;
-    final act = f.ahAct ?? int.tryParse(_ahAct.firstMatch(line)?.group(1) ?? '');
-    if (act != null) {
-      final on = act != 0;
-      if (on && _ahOn != true) {
-        marked = _dropMark(altHoldOnMarks) || marked;
-      }
-      _ahOn = on;
-    }
-    if (marked) notifyListeners();
+    if (_applyLiveLog(line)) notifyListeners();
   }
 
-  bool _dropMark(List<FlightPathPoint> into) {
-    if (here == null) return false;
-    into.add(_pointAt(here!.latitude, here!.longitude, heightM ?? 0));
+  /// Live Log height, sticky AH/PH, compass `H`.
+  /// Returns true when something the map/3D views should redraw.
+  bool _applyLiveLog(String line) {
+    final f = LiveLogFields.parse(line);
+    var changed = false;
+    if (f.zM != null) {
+      _logZM = f.zM;
+      changed = true;
+    }
+    if (f.headingDeg != null) {
+      yawDeg = f.headingDeg!;
+      changed = true;
+    }
+    if (f.tgt != null) {
+      ahTgtM = f.tgt;
+      changed = true;
+    }
+
+    if (f.ahAct != null) {
+      changed = _setAltHold(f.ahAct != 0) || changed;
+    }
+    if (f.posOff) {
+      changed = _setPosHold(false) || changed;
+    } else if (f.phAct != null) {
+      changed = _setPosHold(f.phAct != 0) || changed;
+    }
+    return changed;
+  }
+
+  void _clearHoldMarks() {
+    altHoldMark = null;
+    posHoldMark = null;
+    altHoldOn = false;
+    posHoldOn = false;
+  }
+
+  bool _setAltHold(bool on) {
+    if (on == altHoldOn && (on ? altHoldMark != null : altHoldMark == null)) {
+      return false;
+    }
+    altHoldOn = on;
+    if (!on) {
+      altHoldMark = null;
+      return true;
+    }
+    altHoldMark ??= _markHere();
     return true;
+  }
+
+  bool _setPosHold(bool on) {
+    if (on == posHoldOn && (on ? posHoldMark != null : posHoldMark == null)) {
+      return false;
+    }
+    posHoldOn = on;
+    if (!on) {
+      posHoldMark = null;
+      return true;
+    }
+    posHoldMark ??= _markHere();
+    return true;
+  }
+
+  FlightPathPoint? _markHere() {
+    if (here == null) return null;
+    return _pointAt(here!.latitude, here!.longitude, heightM ?? 0);
+  }
+
+  void _relatchHoldMarks() {
+    final ah = altHoldMark;
+    if (ah != null) {
+      altHoldMark = _pointAt(ah.lat, ah.lon, ah.upM);
+    }
+    final ph = posHoldMark;
+    if (ph != null) {
+      posHoldMark = _pointAt(ph.lat, ph.lon, ph.upM);
+    }
   }
 
   void _onGps(FcGpsState g) {
@@ -223,6 +293,8 @@ class FlightPathRecorder extends ChangeNotifier {
 
     originLat ??= lat;
     originLon ??= lon;
+    if (altHoldOn && altHoldMark == null) altHoldMark = _markHere();
+    if (posHoldOn && posHoldMark == null) posHoldMark = _markHere();
     final now = DateTime.now();
     _updateSpeedFromGps(lat, lon, now);
 

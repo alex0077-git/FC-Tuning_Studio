@@ -56,6 +56,12 @@ class LiveLogFields {
     this.sats,
     this.latDeg,
     this.lonDeg,
+    this.headingDeg,
+    this.phEn,
+    this.phAct,
+    this.phNorthM,
+    this.phEastM,
+    this.posOff = false,
     this.magOn,
     this.magFused,
   });
@@ -90,6 +96,19 @@ class LiveLogFields {
   final double? latDeg;
   final double? lonDeg;
 
+  /// Compass heading from Live Log `H` (degrees). Always on a full line.
+  /// Not `Y`, not `h0`/`h1`. Null only if this string failed to parse.
+  final double? headingDeg;
+
+  /// Position hold from `PH en= act=` (optional `n=` `e=` metres).
+  final int? phEn;
+  final int? phAct;
+  final double? phNorthM;
+  final double? phEastM;
+
+  /// True on `POS OFF — gps lost` / `heading lost`.
+  final bool posOff;
+
   /// Mag mode on TX: true when line has `h0`/`h1`, false when `lsm`.
   final bool? magOn;
 
@@ -117,6 +136,12 @@ class LiveLogFields {
     r'AH\s+en=(\d+)\s+act=(\d+)\s+tgt\s+(-?\d+(?:\.\d+)?)\s+err\s+(-?\d+(?:\.\d+)?)'
     r'(?:\s+dU\s+(-?\d+(?:\.\d+)?)\s+i\s+(-?\d+(?:\.\d+)?))?',
   );
+  static final _ahShort = RegExp(r'AH\s+en=(\d+)\s+act=(\d+)');
+  static final _ph = RegExp(
+    r'PH\s+en=(\d+)\s+act=(\d+)'
+    r'(?:\s+n=(-?\d+(?:\.\d+)?)\s+e=(-?\d+(?:\.\d+)?))?',
+  );
+  static final _posOff = RegExp(r'POS OFF');
   static final _motors = RegExp(
     r'M\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+us',
   );
@@ -125,11 +150,24 @@ class LiveLogFields {
     r'GPS\s+(\d+)\s+sats=(\d+)'
     r'(?:\s+lat=(-?\d+(?:\.\d+)?)\s+lon=(-?\d+(?:\.\d+)?))?',
   );
+  // Uppercase `H -109.67` — must not match `h0`/`h1` or `AH`.
+  static final _heading = RegExp(r'\bH\s+(-?\d+(?:\.\d+)?)');
   static final _magF = RegExp(r'\bh([01])\b');
   static final _lsmOnly = RegExp(r'\blsm\b');
 
   static double? _d(String? s) => s == null ? null : double.tryParse(s);
   static int? _i(String? s) => s == null ? null : int.tryParse(s);
+
+  /// Standalone STATUSTEXT that is not a `+`/`=` live-log chunk.
+  static bool isHoldEventText(String text) {
+    final t = text.trim();
+    if (t.isEmpty) return false;
+    return t.contains('POS OFF') ||
+        t.contains('PH en=') ||
+        t.contains('wait — no ekf') ||
+        t.contains('wait — no heading') ||
+        t.contains('wait — tilt');
+  }
 
   static LiveLogFields parse(String line) {
     final mode = _mode.firstMatch(line)?.group(1);
@@ -140,8 +178,11 @@ class LiveLogFields {
     final b = _baro.firstMatch(line);
     final z = _z.firstMatch(line);
     final ah = _ah.firstMatch(line);
+    final ahShort = ah == null ? _ahShort.firstMatch(line) : null;
+    final ph = _ph.firstMatch(line);
     final m = _motors.firstMatch(line);
     final gps = _gps.firstMatch(line);
+    final heading = _heading.firstMatch(line);
     final magF = _magF.firstMatch(line);
     final lsmOnly = _lsmOnly.hasMatch(line);
 
@@ -169,12 +210,17 @@ class LiveLogFields {
       tempC: _d(b?.group(2)),
       zM: _d(z?.group(1)),
       zRaw: _d(z?.group(2)),
-      ahEn: _i(ah?.group(1)),
-      ahAct: _i(ah?.group(2)),
+      ahEn: _i(ah?.group(1) ?? ahShort?.group(1)),
+      ahAct: _i(ah?.group(2) ?? ahShort?.group(2)),
       tgt: _d(ah?.group(3)),
       err: _d(ah?.group(4)),
       dU: _d(ah?.group(5)),
       iUs: _d(ah?.group(6)),
+      phEn: _i(ph?.group(1)),
+      phAct: _i(ph?.group(2)),
+      phNorthM: _d(ph?.group(3)),
+      phEastM: _d(ph?.group(4)),
+      posOff: _posOff.hasMatch(line),
       m1: _i(m?.group(1)),
       m2: _i(m?.group(2)),
       m3: _i(m?.group(3)),
@@ -183,6 +229,7 @@ class LiveLogFields {
       sats: _i(gps?.group(2)),
       latDeg: _d(gps?.group(3)),
       lonDeg: _d(gps?.group(4)),
+      headingDeg: _d(heading?.group(1)),
       magOn: magOn,
       magFused: magFused,
     );

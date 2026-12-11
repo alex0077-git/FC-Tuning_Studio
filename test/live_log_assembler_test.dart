@@ -57,6 +57,48 @@ void main() {
     expect(f.sats, 0);
   });
 
+  test('parse compass H without confusing h1 or AH', () {
+    const line =
+        'R -4.75 P -5.92 Y 1.89 h1 B 234.73 H -109.67 AH en=1 act=1 tgt 0.4 err 0';
+    final f = LiveLogFields.parse(line);
+    expect(f.yaw, 1.89);
+    expect(f.headingDeg, -109.67);
+    expect(f.magFused, isTrue);
+    expect(f.ahEn, 1);
+  });
+
+  test('omit H leaves heading null', () {
+    const line = 'R 1 P 2 Y 3 AH en=0 act=0';
+    final f = LiveLogFields.parse(line);
+    expect(f.yaw, 3);
+    expect(f.headingDeg, isNull);
+  });
+
+  test('parse PH act and n/e', () {
+    const line = 'PH en=1 act=1 n=1.25 e=-0.40 AH en=1 act=1 tgt 1.50 err 0';
+    final f = LiveLogFields.parse(line);
+    expect(f.phEn, 1);
+    expect(f.phAct, 1);
+    expect(f.phNorthM, 1.25);
+    expect(f.phEastM, -0.40);
+    expect(f.ahAct, 1);
+    expect(f.posOff, isFalse);
+  });
+
+  test('parse POS OFF clears as posOff', () {
+    const line = 'POS OFF — gps lost';
+    final f = LiveLogFields.parse(line);
+    expect(f.posOff, isTrue);
+    expect(f.phAct, isNull);
+  });
+
+  test('hold event detector for plain STATUSTEXT', () {
+    expect(LiveLogFields.isHoldEventText('POS OFF — heading lost'), isTrue);
+    expect(LiveLogFields.isHoldEventText('PH en=0 act=0'), isTrue);
+    expect(LiveLogFields.isHoldEventText('RC CH7 POS wait — no ekf'), isTrue);
+    expect(LiveLogFields.isHoldEventText('hello'), isFalse);
+  });
+
   test('parse short mock AH without dU/i', () {
     const line = 'ARM Z 1.50 raw 1.50 AH en=1 act=1 tgt 1.50 err 0.00';
     final f = LiveLogFields.parse(line);

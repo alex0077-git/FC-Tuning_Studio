@@ -197,6 +197,12 @@ class MavSession {
             if (!_liveLogLines.isClosed) {
               _liveLogLines.add(line);
             }
+          } else if (LiveLogFields.isHoldEventText(t)) {
+            liveLogLinesSeen += 1;
+            lastLiveLogLine = t.trim();
+            if (!_liveLogLines.isClosed) {
+              _liveLogLines.add(lastLiveLogLine!);
+            }
           }
           for (final sdLine in _sdAsm.pushChunk(t)) {
             sdTunnelBytes = _sdAsm.bytesSeen;

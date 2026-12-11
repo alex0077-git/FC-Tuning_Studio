@@ -31,10 +31,15 @@ class MockFcLink implements ByteLink {
   double _vnMs = 0;
   double _veMs = 0;
   double _gpsPhase = 0;
+  /// Compass `H` for the map arrow. Survives reset; does not follow ATTITUDE yaw.
+  double _headingDeg = -109.67;
 
   /// Mutable sim state (tweak from Simulation Connect UI).
   bool armed = false;
   bool altHoldActive = false;
+  bool posHoldActive = false;
+  double _holdLat = _homeLat;
+  double _holdLon = _homeLon;
   int voltageMv = 16200;
   int batteryRemaining = 74;
   int baseUs = 1400;
@@ -207,12 +212,16 @@ class MockFcLink implements ByteLink {
     final err = z - tgt;
     // STATUSTEXT is only 50 chars — long VCP lines were truncated and lost Z.
     // Chunk with + / = so LiveLogAssembler still gets Z + AH.
+    final h = _headingDeg.toStringAsFixed(2);
     final p1 =
-        '+$arm Z ${z.toStringAsFixed(2)} raw ${z.toStringAsFixed(2)} ';
+        '+$arm Z ${z.toStringAsFixed(2)} raw ${z.toStringAsFixed(2)} h1 H $h ';
     final p2 =
-        '=AH en=$act act=$act tgt ${tgt.toStringAsFixed(2)} err ${err.toStringAsFixed(2)}';
+        '+AH en=$act act=$act tgt ${tgt.toStringAsFixed(2)} err ${err.toStringAsFixed(2)} ';
+    final ph = posHoldActive ? 1 : 0;
+    final p3 = '=PH en=$ph act=$ph n=0.00 e=0.00';
     _emit(_fcTx.statusText(p1.length > 50 ? p1.substring(0, 50) : p1));
     _emit(_fcTx.statusText(p2.length > 50 ? p2.substring(0, 50) : p2));
+    _emit(_fcTx.statusText(p3.length > 50 ? p3.substring(0, 50) : p3));
   }
 
   /// Call when Arm is toggled from Sim UI.
@@ -224,11 +233,24 @@ class MockFcLink implements ByteLink {
       _gpsPhase = 0;
     } else {
       altHoldActive = false;
+      posHoldActive = false;
       simHeightM = 0.05;
       _lat = _homeLat;
       _lon = _homeLon;
       _vnMs = 0;
       _veMs = 0;
+    }
+  }
+
+  /// Freeze lat/lon at the current GPS point (map circle + green 3D dot).
+  void setPosHold(bool on) {
+    if (on) {
+      if (!armed) setArmed(true);
+      posHoldActive = true;
+      _holdLat = _lat;
+      _holdLon = _lon;
+    } else {
+      posHoldActive = false;
     }
   }
 
@@ -280,6 +302,20 @@ class MockFcLink implements ByteLink {
       simHeightM += (0.05 - simHeightM) * 0.35;
       if (simHeightM < 0.08) simHeightM = 0.05;
       altHoldActive = false;
+      posHoldActive = false;
+      return;
+    }
+
+    if (posHoldActive) {
+      _lat = _holdLat;
+      _lon = _holdLon;
+      _vnMs = 0;
+      _veMs = 0;
+      final tHold = DateTime.now().difference(_boot).inMilliseconds / 1000.0;
+      if (altHoldActive) {
+        final bob = 0.18 * math.sin(tHold * 1.4);
+        simHeightM += (_altHoldTgtM + bob - simHeightM) * 0.45;
+      }
       return;
     }
 
@@ -292,6 +328,9 @@ class MockFcLink implements ByteLink {
     final north = northM * math.cos(_gpsPhase);
     _veMs = eastM * math.cos(_gpsPhase) * omega;
     _vnMs = -northM * math.sin(_gpsPhase) * omega;
+    if (_vnMs.abs() > 0.05 || _veMs.abs() > 0.05) {
+      _headingDeg = math.atan2(_veMs, _vnMs) * 180 / math.pi;
+    }
     const mPerDegLat = 111320.0;
     final mPerDegLon =
         mPerDegLat * math.cos(_homeLat * math.pi / 180);

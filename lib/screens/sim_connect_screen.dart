@@ -179,6 +179,15 @@ class _SimConnectScreenState extends State<SimConnectScreen> {
                 },
                 child: Text(m.altHoldActive ? 'AltHold off' : 'AltHold on'),
               ),
+              OutlinedButton(
+                onPressed: () {
+                  m.setPosHold(!m.posHoldActive);
+                  _bump();
+                },
+                child: Text(
+                  m.posHoldActive ? 'GPS Hold off' : 'GPS Hold on',
+                ),
+              ),
               Text(
                 'Mock Z: ${m.simHeightM.toStringAsFixed(2)} m'
                 '${m.altHoldActive ? '  (AltHold)' : (m.armed ? '  (armed)' : '')}',

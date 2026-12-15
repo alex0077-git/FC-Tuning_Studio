@@ -174,9 +174,9 @@ class _GpsScreenState extends State<GpsScreen> {
                     point: holdPt,
                     radius: 2,
                     useRadiusInMeter: true,
-                    color: const Color(0x3300C853),
-                    borderColor: const Color(0xFF00C853),
-                    borderStrokeWidth: 2,
+                    color: const Color(0x6600C853),
+                    borderColor: const Color(0xFF00E676),
+                    borderStrokeWidth: 4,
                   ),
                 ],
               ),
@@ -206,32 +206,18 @@ class _GpsScreenState extends State<GpsScreen> {
                 markers: [
                   Marker(
                     point: here,
-                    width: 40,
-                    height: 40,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: const Color(0xE0E53935),
-                        border: Border.all(
-                          color: Colors.white,
-                          width: 2.5,
-                        ),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x66000000),
-                            blurRadius: 4,
-                            offset: Offset(0, 1),
-                          ),
+                    width: 28,
+                    height: 28,
+                    child: Transform.rotate(
+                      // Same as FC-Frontend: icon points north at 0°.
+                      angle: yawRad,
+                      child: const Icon(
+                        Icons.navigation,
+                        color: Colors.white,
+                        size: 22,
+                        shadows: [
+                          Shadow(color: Color(0xCC000000), blurRadius: 4),
                         ],
-                      ),
-                      child: Transform.rotate(
-                        // Same as FC-Frontend: icon points north at 0°.
-                        angle: yawRad,
-                        child: const Icon(
-                          Icons.navigation,
-                          color: Colors.white,
-                          size: 20,
-                        ),
                       ),
                     ),
                   ),

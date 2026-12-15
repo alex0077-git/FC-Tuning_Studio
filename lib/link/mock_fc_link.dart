@@ -214,7 +214,7 @@ class MockFcLink implements ByteLink {
     // Chunk with + / = so LiveLogAssembler still gets Z + AH.
     final h = _headingDeg.toStringAsFixed(2);
     final p1 =
-        '+$arm Z ${z.toStringAsFixed(2)} raw ${z.toStringAsFixed(2)} h1 H $h ';
+        '+$arm Z ${z.toStringAsFixed(2)} raw ${z.toStringAsFixed(2)} h1 f1 H $h ';
     final p2 =
         '+AH en=$act act=$act tgt ${tgt.toStringAsFixed(2)} err ${err.toStringAsFixed(2)} ';
     final ph = posHoldActive ? 1 : 0;

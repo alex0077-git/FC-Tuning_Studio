@@ -63,6 +63,7 @@ class LiveLogFields {
     this.phEastM,
     this.posOff = false,
     this.magOn,
+    this.magGood,
     this.magFused,
   });
 
@@ -109,10 +110,15 @@ class LiveLogFields {
   /// True on `POS OFF — gps lost` / `heading lost`.
   final bool posOff;
 
-  /// Mag mode on TX: true when line has `h0`/`h1`, false when `lsm`.
+  /// Mag switch on TX: true for `h0`/`h1`, false for `lsm`.
   final bool? magOn;
 
-  /// True only when attitude fused mag this sample (`h1`).
+  /// Mag readings look good this sample (`h1`). False on `h0` / `lsm`.
+  /// Status bar: yellow light. Not the same as fusion.
+  final bool? magGood;
+
+  /// Attitude fused mag this sample (`f1`). False on `f0` / `lsm`.
+  /// Status bar: green light (wins over yellow).
   final bool? magFused;
 
   bool get hasLatLon => latDeg != null && lonDeg != null;
@@ -152,7 +158,10 @@ class LiveLogFields {
   );
   // Uppercase `H -109.67` — must not match `h0`/`h1` or `AH`.
   static final _heading = RegExp(r'\bH\s+(-?\d+(?:\.\d+)?)');
-  static final _magF = RegExp(r'\bh([01])\b');
+  // Mag quality: `h0` on / not good, `h1` values good. Not fusion.
+  static final _magH = RegExp(r'\bh([01])\b');
+  // Mag fusion: `f0` not fused, `f1` fused. Separate from `h0`/`h1`.
+  static final _magF = RegExp(r'\bf([01])\b');
   static final _lsmOnly = RegExp(r'\blsm\b');
 
   static double? _d(String? s) => s == null ? null : double.tryParse(s);
@@ -183,16 +192,23 @@ class LiveLogFields {
     final m = _motors.firstMatch(line);
     final gps = _gps.firstMatch(line);
     final heading = _heading.firstMatch(line);
+    final magH = _magH.firstMatch(line);
     final magF = _magF.firstMatch(line);
     final lsmOnly = _lsmOnly.hasMatch(line);
 
     bool? magOn;
+    bool? magGood;
     bool? magFused;
-    if (magF != null) {
+    if (magH != null) {
       magOn = true;
-      magFused = magF.group(1) == '1';
+      magGood = magH.group(1) == '1';
     } else if (lsmOnly) {
       magOn = false;
+      magGood = false;
+    }
+    if (magF != null) {
+      magFused = magF.group(1) == '1';
+    } else if (lsmOnly) {
       magFused = false;
     }
 
@@ -231,6 +247,7 @@ class LiveLogFields {
       lonDeg: _d(gps?.group(4)),
       headingDeg: _d(heading?.group(1)),
       magOn: magOn,
+      magGood: magGood,
       magFused: magFused,
     );
   }

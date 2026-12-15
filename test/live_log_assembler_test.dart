@@ -63,8 +63,32 @@ void main() {
     final f = LiveLogFields.parse(line);
     expect(f.yaw, 1.89);
     expect(f.headingDeg, -109.67);
-    expect(f.magFused, isTrue);
+    expect(f.magOn, isTrue);
+    expect(f.magGood, isTrue);
+    expect(f.magFused, isNull); // no f0/f1 on this line
     expect(f.ahEn, 1);
+  });
+
+  test('parse mag h0/h1 and fusion f0/f1', () {
+    final good = LiveLogFields.parse('h1 f0 H -10.0');
+    expect(good.magOn, isTrue);
+    expect(good.magGood, isTrue);
+    expect(good.magFused, isFalse);
+    expect(good.headingDeg, -10.0);
+
+    final fused = LiveLogFields.parse('h1 f1 H 20');
+    expect(fused.magGood, isTrue);
+    expect(fused.magFused, isTrue);
+
+    final notGood = LiveLogFields.parse('h0 f0');
+    expect(notGood.magOn, isTrue);
+    expect(notGood.magGood, isFalse);
+    expect(notGood.magFused, isFalse);
+
+    final lsm = LiveLogFields.parse('lsm R 1 P 2 Y 3');
+    expect(lsm.magOn, isFalse);
+    expect(lsm.magGood, isFalse);
+    expect(lsm.magFused, isFalse);
   });
 
   test('omit H leaves heading null', () {

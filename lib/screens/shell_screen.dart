@@ -47,7 +47,10 @@ class _ShellScreenState extends State<ShellScreen> {
   bool _linkAlive = false;
   bool _armed = false;
   bool _altHoldActive = false;
-  bool _magOn = false;
+  /// Mag readings good (`h1`) — yellow status light.
+  bool _magGood = false;
+  /// Mag fused into attitude (`f1`) — green status light.
+  bool _magFused = false;
   SysStatus? _battery;
   FcGpsState? _gps;
   BatteryProfile _battProfile = BatteryProfile.defaults;
@@ -139,7 +142,8 @@ class _ShellScreenState extends State<ShellScreen> {
       _linkAlive = false;
       _armed = false;
       _altHoldActive = false;
-      _magOn = false;
+      _magGood = false;
+      _magFused = false;
       _battery = null;
       _gps = null;
       _resetBusy = false;
@@ -284,9 +288,20 @@ class _ShellScreenState extends State<ShellScreen> {
         }
       }
 
-      // Mag light only when attitude fused mag this sample (`h1`).
-      if (f.magFused != null && f.magFused != _magOn) {
-        setState(() => _magOn = f.magFused!);
+      // Mag lights sticky across +/= chunks (null = leave last known).
+      // h1 → yellow; f1 → green (wins). h0 / lsm / f0 clear as parsed.
+      final nextGood = f.magOn == false
+          ? false
+          : (f.magGood ?? _magGood);
+      // Values not good → drop stale green. Else apply f0/f1 if present.
+      final nextFused = f.magOn == false || nextGood == false
+          ? false
+          : (f.magFused ?? _magFused);
+      if (nextGood != _magGood || nextFused != _magFused) {
+        setState(() {
+          _magGood = nextGood;
+          _magFused = nextFused;
+        });
       }
     });
     _battSub = _session.sysStatuses.listen(_onBattery);
@@ -301,7 +316,8 @@ class _ShellScreenState extends State<ShellScreen> {
           _linkAlive = alive;
           if (!alive) {
             _altHoldActive = false;
-            _magOn = false;
+            _magGood = false;
+            _magFused = false;
             _battery = null;
             _gps = null;
           }
@@ -534,7 +550,8 @@ class _ShellScreenState extends State<ShellScreen> {
                     linkAlive: _linkAlive,
                     armed: _armed,
                     altHoldActive: _altHoldActive,
-                    magOn: _magOn,
+                    magGood: _magGood,
+                    magFused: _magFused,
                     battery: _battery,
                     profile: _battProfile,
                     gps: _gps,
@@ -766,7 +783,8 @@ class _StatusBar extends StatelessWidget {
     required this.linkAlive,
     required this.armed,
     required this.altHoldActive,
-    required this.magOn,
+    required this.magGood,
+    required this.magFused,
     required this.battery,
     required this.profile,
     required this.gps,
@@ -781,7 +799,10 @@ class _StatusBar extends StatelessWidget {
   final bool linkAlive;
   final bool armed;
   final bool altHoldActive;
-  final bool magOn;
+  /// Live Log `h1` — yellow mag-good light.
+  final bool magGood;
+  /// Live Log `f1` — green mag-fused light (wins over yellow).
+  final bool magFused;
   final SysStatus? battery;
   final BatteryProfile profile;
   final FcGpsState? gps;
@@ -964,21 +985,26 @@ class _StatusBar extends StatelessWidget {
                       ),
               ),
             ),
-            // Small green mag light — rightmost, after Reset (`h1`).
-            if (magOn)
+            // Mag light after Reset: yellow = h1 (good), green = f1 (fused).
+            if (magFused || magGood)
               Padding(
                 padding: const EdgeInsets.only(left: 4, right: 6),
                 child: Tooltip(
-                  message: 'Magnetometer on',
+                  message: magFused ? 'Mag fused' : 'Mag good',
                   child: Container(
                     width: 8,
                     height: 8,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF66BB6A),
+                      color: magFused
+                          ? const Color(0xFF66BB6A)
+                          : const Color(0xFFFDD835),
                       shape: BoxShape.circle,
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFF66BB6A).withValues(alpha: 0.55),
+                          color: (magFused
+                                  ? const Color(0xFF66BB6A)
+                                  : const Color(0xFFFDD835))
+                              .withValues(alpha: 0.55),
                           blurRadius: 5,
                         ),
                       ],

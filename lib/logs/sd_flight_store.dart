@@ -28,6 +28,18 @@ class SdFlightStore {
     return file;
   }
 
+  /// Local copy from a prior Download, if present.
+  Future<String?> readSavedCsv({
+    required int id,
+    required String preferredName,
+  }) async {
+    final dir = await _dir();
+    final name = PublicDownloads.csvFileName(preferredName, id: id);
+    final file = File('${dir.path}/$name');
+    if (!await file.exists()) return null;
+    return file.readAsString();
+  }
+
   /// One-click: copy into public **Download/FC_Tuning** (Files app visible).
   Future<String> exportToDownloads(File src) async {
     final name = PublicDownloads.csvFileName(

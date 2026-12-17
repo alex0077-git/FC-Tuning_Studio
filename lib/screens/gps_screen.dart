@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../link/mav_session.dart';
+import '../logs/sd_flight_path.dart';
 import '../maps/flight_path.dart';
 import 'flight_path_3d_screen.dart';
 
@@ -10,10 +11,19 @@ import 'flight_path_3d_screen.dart';
 /// Street / satellite TileLayer settings match FC-Frontend [MapTileLayer].
 /// Marker heading follows Live Log `H` (compass). Not ATTITUDE yaw.
 /// Flight track records only while armed. Refresh clears the track.
+/// Optional [sdReplay] draws an SD CSV flight on the satellite map;
+/// the 3D ribbon stays available via the top-left button.
 class GpsScreen extends StatefulWidget {
-  const GpsScreen({super.key, required this.session});
+  const GpsScreen({
+    super.key,
+    required this.session,
+    this.sdReplay,
+    this.onSdReplayFinished,
+  });
 
   final MavSession? session;
+  final SdFlightReplayRequest? sdReplay;
+  final VoidCallback? onSdReplayFinished;
 
   @override
   State<GpsScreen> createState() => _GpsScreenState();
@@ -24,6 +34,7 @@ class _GpsScreenState extends State<GpsScreen> {
   final FlightPathRecorder _path = FlightPathRecorder();
   LatLng? _lastMoved;
   bool _show3d = false;
+  int? _appliedReplayId;
 
   /// Default Esri World Imagery — same satellite source as FC-Frontend.
   bool _satellite = true;
@@ -41,14 +52,16 @@ class _GpsScreenState extends State<GpsScreen> {
     super.initState();
     _path.addListener(_onPath);
     _path.bind(widget.session);
+    _applySdReplayIfNeeded();
   }
 
   @override
   void didUpdateWidget(covariant GpsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.session != widget.session) {
+    if (oldWidget.session != widget.session && !_path.sdReplayActive) {
       _path.bind(widget.session);
     }
+    _applySdReplayIfNeeded();
   }
 
   @override
@@ -59,9 +72,93 @@ class _GpsScreenState extends State<GpsScreen> {
     super.dispose();
   }
 
+  void _applySdReplayIfNeeded() {
+    final r = widget.sdReplay;
+    if (r == null) return;
+    if (r.requestId == _appliedReplayId) return;
+    if (r.path.isEmpty) return;
+    _appliedReplayId = r.requestId;
+    _path.loadSdReplay(
+      track: r.path.points,
+      roll: r.path.rollDeg,
+      pitch: r.path.pitchDeg,
+      yaw: r.path.yawDeg,
+    );
+    // Satellite map first — 3D is optional via the ribbon button.
+    setState(() {
+      _satellite = true;
+      _show3d = false;
+      _lastMoved = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_path.sdReplayActive) return;
+      _fitTrackToMap();
+    });
+  }
+
+  void _close3d() {
+    // Back from 3D keeps the SD path on the satellite map.
+    setState(() => _show3d = false);
+    if (_path.sdReplayActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_path.sdReplayActive) return;
+        _fitTrackToMap();
+      });
+    }
+  }
+
+  void _exitSdReplay() {
+    if (!_path.sdReplayActive) return;
+    setState(() => _show3d = false);
+    _path.exitSdReplay(widget.session);
+    widget.onSdReplayFinished?.call();
+  }
+
+  void _fitTrackToMap() {
+    final pts = _path.points;
+    if (pts.isEmpty) return;
+    try {
+      if (pts.length == 1) {
+        _map.move(pts.first.latLng, 17);
+        return;
+      }
+      var minLat = pts.first.lat;
+      var maxLat = pts.first.lat;
+      var minLon = pts.first.lon;
+      var maxLon = pts.first.lon;
+      for (final p in pts) {
+        if (p.lat < minLat) minLat = p.lat;
+        if (p.lat > maxLat) maxLat = p.lat;
+        if (p.lon < minLon) minLon = p.lon;
+        if (p.lon > maxLon) maxLon = p.lon;
+      }
+      // Tiny pad so a near-stationary hover still frames.
+      if ((maxLat - minLat).abs() < 1e-6) {
+        minLat -= 0.00015;
+        maxLat += 0.00015;
+      }
+      if ((maxLon - minLon).abs() < 1e-6) {
+        minLon -= 0.00015;
+        maxLon += 0.00015;
+      }
+      _map.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds(
+            LatLng(minLat, minLon),
+            LatLng(maxLat, maxLon),
+          ),
+          padding: const EdgeInsets.all(48),
+          maxZoom: 18,
+        ),
+      );
+    } catch (_) {}
+  }
+
   void _onPath() {
     if (!mounted) return;
     setState(() {});
+    // SD replay: keep the fitted overview — do not chase the end marker.
+    if (_path.sdReplayActive) return;
     final here = _path.here;
     if (here == null) return;
     if (_lastMoved != null &&
@@ -139,9 +236,18 @@ class _GpsScreenState extends State<GpsScreen> {
     if (_show3d) {
       return FlightPath3dScreen(
         path: _path,
-        onBack: () => setState(() => _show3d = false),
+        title: _path.sdReplayActive
+            ? (widget.sdReplay?.label ?? 'SD flight path')
+            : null,
+        onBack: _close3d,
       );
     }
+
+    final sdLabel = _path.sdReplayActive
+        ? (widget.sdReplay?.label ?? 'SD flight path')
+        : null;
+    final startPt =
+        trackPts.length >= 2 ? trackPts.first : null;
 
     return Stack(
       fit: StackFit.expand,
@@ -201,9 +307,22 @@ class _GpsScreenState extends State<GpsScreen> {
                   ),
                 ],
               ),
-            if (here != null)
-              MarkerLayer(
-                markers: [
+            MarkerLayer(
+              markers: [
+                if (startPt != null)
+                  Marker(
+                    point: startPt,
+                    width: 14,
+                    height: 14,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: const Color(0xFF66BB6A),
+                        border: Border.all(color: Colors.white, width: 2),
+                      ),
+                    ),
+                  ),
+                if (here != null)
                   Marker(
                     point: here,
                     width: 28,
@@ -221,8 +340,8 @@ class _GpsScreenState extends State<GpsScreen> {
                       ),
                     ),
                   ),
-                ],
-              ),
+              ],
+            ),
           ],
         ),
         // 3D path — top left. AltHold height sits under it.
@@ -244,6 +363,48 @@ class _GpsScreenState extends State<GpsScreen> {
             ],
           ),
         ),
+        if (sdLabel != null)
+          Positioned(
+            left: 64,
+            right: 64,
+            top: 12,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0x99000000),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0x55FFFFFF)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        sdLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _exitSdReplay,
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 28),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text('Close'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         // Map style — bottom left (transparent over map).
         Positioned(
           left: 12,
@@ -254,14 +415,16 @@ class _GpsScreenState extends State<GpsScreen> {
             onPressed: () => setState(() => _satellite = !_satellite),
           ),
         ),
-        // Refresh track — top right (transparent over map).
+        // Refresh / exit SD track — top right.
         Positioned(
           right: 12,
           top: 12,
           child: _overlayBtn(
             icon: Icons.refresh,
-            tooltip: 'Clear track',
-            onPressed: _path.points.isEmpty ? null : _path.clear,
+            tooltip: _path.sdReplayActive ? 'Exit SD path' : 'Clear track',
+            onPressed: _path.sdReplayActive
+                ? _exitSdReplay
+                : (_path.points.isEmpty ? null : _path.clear),
           ),
         ),
       ],

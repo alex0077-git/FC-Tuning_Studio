@@ -6,6 +6,7 @@ import '../battery/battery_profile.dart';
 import '../layout/g20_metrics.dart';
 import '../link/mav_session.dart';
 import '../logs/live_log_assembler.dart';
+import '../logs/sd_flight_path.dart';
 import '../mavlink/mavlink_v2.dart';
 import '../theme/app_theme.dart';
 import '../voice/fc_voice.dart';
@@ -59,6 +60,10 @@ class _ShellScreenState extends State<ShellScreen> {
   bool _warn1Open = false;
   bool _criticalLock = false;
 
+  /// Logs → GPS 3D: one-shot SD CSV flight ribbon.
+  SdFlightReplayRequest? _sdReplay;
+  int _sdReplaySeq = 0;
+
   @override
   void initState() {
     super.initState();
@@ -100,6 +105,23 @@ class _ShellScreenState extends State<ShellScreen> {
   void _goPage(int index) {
     _scaffoldKey.currentState?.closeDrawer();
     setState(() => _pageIndex = index);
+  }
+
+  void _openSdFlightPath(SdFlightPath path, String label) {
+    setState(() {
+      _sdReplaySeq += 1;
+      _sdReplay = SdFlightReplayRequest(
+        requestId: _sdReplaySeq,
+        label: label,
+        path: path,
+      );
+      _pageIndex = 8; // GPS — 3D opens inside GpsScreen
+    });
+  }
+
+  void _clearSdReplay() {
+    if (_sdReplay == null) return;
+    setState(() => _sdReplay = null);
   }
 
   /// Shared by G20 Connect and Simulation — does not choose the link.
@@ -466,6 +488,7 @@ class _ShellScreenState extends State<ShellScreen> {
         child: LogsScreen(
           key: const ValueKey('logs-screen'),
           session: _connected ? _session : null,
+          onViewSdFlightPath: _openSdFlightPath,
         ),
       ),
       _LockedPage(
@@ -523,6 +546,8 @@ class _ShellScreenState extends State<ShellScreen> {
         child: GpsScreen(
           key: const ValueKey('gps-screen'),
           session: _connected ? _session : null,
+          sdReplay: _sdReplay,
+          onSdReplayFinished: _clearSdReplay,
         ),
       ),
     ];

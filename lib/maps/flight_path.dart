@@ -67,6 +67,9 @@ class FlightPathRecorder extends ChangeNotifier {
   bool posHoldOn = false;
   double? ahTgtM;
 
+  /// True while showing an SD CSV flight on the 3D path (not live track).
+  bool sdReplayActive = false;
+
   /// Height for the GPS-map AltHold card: live-log `Z`, else GPS relative alt.
   double? get currentHeightM => _logZM ?? heightM;
 
@@ -124,12 +127,17 @@ class FlightPathRecorder extends ChangeNotifier {
   }
 
   /// Clears the ribbon. If still armed, keeps the current point as the start.
+  /// In SD replay, only empties the loaded track (does not touch live GPS).
   void clear() {
     points.clear();
     _lastTrackAt = null;
     _speedAt = null;
     _speedEastM = null;
     _speedNorthM = null;
+    if (sdReplayActive) {
+      notifyListeners();
+      return;
+    }
     originLat = here?.latitude;
     originLon = here?.longitude;
     if (armed && here != null) {
@@ -137,6 +145,52 @@ class FlightPathRecorder extends ChangeNotifier {
     }
     _relatchHoldMarks();
     notifyListeners();
+  }
+
+  /// Load a downloaded SD flight into the 3D/map ribbon. Live samples pause.
+  void loadSdReplay({
+    required List<FlightPathPoint> track,
+    double roll = 0,
+    double pitch = 0,
+    double yaw = 0,
+  }) {
+    sdReplayActive = true;
+    paused = true;
+    points
+      ..clear()
+      ..addAll(track);
+    _clearHoldMarks();
+    _lastTrackAt = null;
+    _speedAt = null;
+    _speedEastM = null;
+    _speedNorthM = null;
+    speedMs = 0;
+    _logZM = null;
+    ahTgtM = null;
+    rollDeg = roll;
+    pitchDeg = pitch;
+    yawDeg = yaw;
+    if (track.isEmpty) {
+      here = null;
+      originLat = null;
+      originLon = null;
+      heightM = null;
+    } else {
+      originLat = track.first.lat;
+      originLon = track.first.lon;
+      here = track.last.latLng;
+      heightM = track.last.upM;
+    }
+    notifyListeners();
+  }
+
+  /// Leave SD replay and resume the live GPS track from [session].
+  void exitSdReplay(MavSession? session) {
+    if (!sdReplayActive) return;
+    sdReplayActive = false;
+    paused = false;
+    _resetAll();
+    bind(session);
   }
 
   @override
@@ -156,6 +210,7 @@ class FlightPathRecorder extends ChangeNotifier {
     originLon = null;
     armed = false;
     paused = false;
+    sdReplayActive = false;
     rollDeg = 0;
     pitchDeg = 0;
     yawDeg = 0;
@@ -172,6 +227,11 @@ class FlightPathRecorder extends ChangeNotifier {
   }
 
   void _onHeartbeat(Heartbeat hb) {
+    if (sdReplayActive) {
+      armed = hb.armed;
+      notifyListeners();
+      return;
+    }
     final wasArmed = armed;
     armed = hb.armed;
     if (!wasArmed && hb.armed) {
@@ -193,12 +253,14 @@ class FlightPathRecorder extends ChangeNotifier {
   }
 
   void _onAttitude(Attitude a) {
+    if (sdReplayActive) return;
     rollDeg = a.rollDeg;
     pitchDeg = a.pitchDeg;
     notifyListeners();
   }
 
   void _onLiveLog(String line) {
+    if (sdReplayActive) return;
     if (_applyLiveLog(line)) notifyListeners();
   }
 
@@ -281,6 +343,7 @@ class FlightPathRecorder extends ChangeNotifier {
   }
 
   void _onGps(FcGpsState g) {
+    if (sdReplayActive) return;
     if (!g.hasValidLatLon) return;
     final lat = g.latDeg!;
     final lon = g.lonDeg!;

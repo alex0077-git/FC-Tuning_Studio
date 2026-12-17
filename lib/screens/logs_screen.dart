@@ -12,6 +12,7 @@ import '../logs/flight_log_store.dart';
 import '../logs/live_log_assembler.dart';
 import '../logs/mav_sd_cli_transport.dart';
 import '../logs/sd_cli_transport.dart';
+import '../logs/sd_flight_path.dart';
 import '../logs/sd_flight_store.dart';
 import '../logs/sd_log_client.dart';
 import '../logs/sd_log_protocol.dart';
@@ -26,12 +27,20 @@ class _ChartSeries {
 }
 
 class LogsScreen extends StatefulWidget {
-  const LogsScreen({super.key, this.session, this.cliTransport});
+  const LogsScreen({
+    super.key,
+    this.session,
+    this.cliTransport,
+    this.onViewSdFlightPath,
+  });
 
   final MavSession? session;
 
   /// Optional USB VCP CLI. When null, radio uses STATUSTEXT `#`/`$` tunnel.
   final ByteCliTransport? cliTransport;
+
+  /// Opens GPS → 3D with this SD flight ribbon (shell switches page).
+  final void Function(SdFlightPath path, String label)? onViewSdFlightPath;
 
   @override
   State<LogsScreen> createState() => _LogsScreenState();
@@ -289,6 +298,37 @@ class _LogsScreenState extends State<LogsScreen> {
     });
   }
 
+  String _sdPreferredName(SdFlightEntry e) => e.file.isNotEmpty
+      ? e.file
+      : 'LOG${e.id.toString().padLeft(4, '0')}.CSV';
+
+  Future<String?> _ensureSdCsv(SdFlightEntry e) async {
+    final preferred = _sdPreferredName(e);
+    final cached = await _sdStore.readSavedCsv(
+      id: e.id,
+      preferredName: preferred,
+    );
+    if (cached != null && cached.trim().isNotEmpty) return cached;
+
+    _rebuildSdClient();
+    if (!_sdAvailable) {
+      _toast('Connect first');
+      return null;
+    }
+    final r = await _sdClient.dump(e.id);
+    if (!mounted) return null;
+    if (!r.ok || r.csvBody == null) {
+      _toast('Download failed: ${r.message ?? r.outcome.name}');
+      return null;
+    }
+    await _sdStore.saveCsv(
+      id: e.id,
+      preferredName: preferred,
+      csvBody: r.csvBody!,
+    );
+    return r.csvBody;
+  }
+
   Future<void> _downloadSd(SdFlightEntry e) async {
     if (_armed) {
       _toast('Disarm first');
@@ -317,9 +357,7 @@ class _LogsScreenState extends State<LogsScreen> {
       // Keep FC CSV as-is (header + rows from log dump).
       final file = await _sdStore.saveCsv(
         id: e.id,
-        preferredName: e.file.isNotEmpty
-            ? e.file
-            : 'LOG${e.id.toString().padLeft(4, '0')}.CSV',
+        preferredName: _sdPreferredName(e),
         csvBody: r.csvBody!,
       );
       final out = await _sdStore.exportToDownloads(file);
@@ -337,6 +375,58 @@ class _LogsScreenState extends State<LogsScreen> {
         _sdStatus = 'Save failed';
       });
       _toast('Save failed: $err');
+    }
+  }
+
+  Future<void> _viewSdFlightPath(SdFlightEntry e) async {
+    final open = widget.onViewSdFlightPath;
+    if (open == null) {
+      _toast('View path not available');
+      return;
+    }
+    if (_armed) {
+      _toast('Disarm first');
+      return;
+    }
+    setState(() {
+      _sdBusy = true;
+      _sdStatus =
+          'Loading path ${e.file.isNotEmpty ? e.file : 'id ${e.id}'}…';
+    });
+    try {
+      final csv = await _ensureSdCsv(e);
+      if (!mounted) return;
+      if (csv == null) {
+        setState(() {
+          _sdBusy = false;
+          _sdStatus = 'Path load failed';
+        });
+        return;
+      }
+      final path = SdFlightPathParser.parse(csv);
+      if (path.isEmpty) {
+        setState(() {
+          _sdBusy = false;
+          _sdStatus = 'No GPS points in this log';
+        });
+        _toast('No GPS points in this log');
+        return;
+      }
+      final label = e.file.isNotEmpty
+          ? 'SD ${e.file}'
+          : 'SD flight #${e.id}';
+      setState(() {
+        _sdBusy = false;
+        _sdStatus = 'Opened $label (${path.points.length} pts)';
+      });
+      open(path, label);
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _sdBusy = false;
+        _sdStatus = 'Path load failed';
+      });
+      _toast('Path load failed: $err');
     }
   }
 
@@ -728,22 +818,43 @@ class _LogsScreenState extends State<LogsScreen> {
                 borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                 side: const BorderSide(color: AppColors.border),
               ),
-              child: ListTile(
-                dense: true,
-                title: Text(
-                  '#${e.id}  ${e.file}${e.tag != '-' && e.tag.isNotEmpty ? '  (${e.tag})' : ''}',
-                  style: AppFonts.body(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                subtitle: Text(
-                  'rows ${e.rows} · drops ${e.drops} · ${e.durS}s',
-                  style: AppFonts.body(fontSize: 10.5, color: AppColors.muted),
-                ),
-                trailing: TextButton(
-                  onPressed: sdActionsEnabled ? () => _downloadSd(e) : null,
-                  child: const Text('Download'),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '#${e.id}  ${e.file}${e.tag != '-' && e.tag.isNotEmpty ? '  (${e.tag})' : ''}',
+                      style: AppFonts.body(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'rows ${e.rows} · drops ${e.drops} · ${e.durS}s',
+                      style: AppFonts.body(
+                        fontSize: 10.5,
+                        color: AppColors.muted,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        TextButton(
+                          onPressed:
+                              sdActionsEnabled ? () => _downloadSd(e) : null,
+                          child: const Text('Download'),
+                        ),
+                        TextButton(
+                          onPressed: sdActionsEnabled
+                              ? () => _viewSdFlightPath(e)
+                              : null,
+                          child: const Text('View flight path'),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),

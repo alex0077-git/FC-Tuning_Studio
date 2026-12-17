@@ -31,10 +31,14 @@ class FlightPath3dScreen extends StatefulWidget {
     super.key,
     required this.path,
     required this.onBack,
+    this.title,
   });
 
   final FlightPathRecorder path;
   final VoidCallback onBack;
+
+  /// Optional banner (e.g. SD flight name). Null = live path.
+  final String? title;
 
   @override
   State<FlightPath3dScreen> createState() => _FlightPath3dScreenState();
@@ -170,6 +174,15 @@ class _FlightPath3dScreenState extends State<FlightPath3dScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (widget.title != null &&
+                              widget.title!.trim().isNotEmpty)
+                            Text(
+                              widget.title!,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
+                              ),
+                            ),
                           if (here != null)
                             Text(
                               '${here.latitude.toStringAsFixed(6)}, '
